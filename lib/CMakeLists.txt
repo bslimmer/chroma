@@ -2011,8 +2011,10 @@ if( Chroma_ENABLE_SUPERBBLAS )
      meas/inline/hadron/inline_disco_prob_defl_superb_w.h
      meas/inline/hadron/inline_disco_prob_3d_defl_superb_w.h
      meas/inline/hadron/inline_prop_and_matelem_distillation_superb_w.h
+     meas/inline/hadron/inline_prop_and_matelem_distillation_dd_superb_w.h
      meas/inline/hadron/inline_unsmeared_hadron_node_distillation_superb_w.h
      meas/inline/hadron/inline_baryon_matelem_colorvec_superb_w.h
+     meas/inline/hadron/inline_baryon_matelem_colorvec_dd_superb_w.h
      meas/inline/hadron/inline_baryon_matelem_colorvec_ylm_superb_w.h
      meas/inline/hadron/baryon_derivative_ylm.h
      meas/inline/hadron/inline_meson_matelem_colorvec_superb_w.h
@@ -2028,8 +2030,10 @@ if( Chroma_ENABLE_SUPERBBLAS )
      meas/inline/hadron/inline_disco_prob_defl_superb_w.cc
      meas/inline/hadron/inline_disco_prob_3d_defl_superb_w.cc
      meas/inline/hadron/inline_prop_and_matelem_distillation_superb_w.cc
+     meas/inline/hadron/inline_prop_and_matelem_distillation_dd_superb_w.cc
      meas/inline/hadron/inline_unsmeared_hadron_node_distillation_superb_w.cc
      meas/inline/hadron/inline_baryon_matelem_colorvec_superb_w.cc 
+     meas/inline/hadron/inline_baryon_matelem_colorvec_dd_superb_w.cc 
      meas/inline/hadron/inline_baryon_matelem_colorvec_ylm_superb_w.cc
      meas/inline/hadron/baryon_derivative_ylm.cc
      meas/inline/hadron/inline_meson_matelem_colorvec_superb_w.cc 

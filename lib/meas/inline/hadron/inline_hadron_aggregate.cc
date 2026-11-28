@@ -68,11 +68,13 @@
 #include "meas/inline/hadron/inline_prop_and_matelem_colorvec_w.h"
 #include "meas/inline/hadron/inline_prop_and_matelem_distillation_w.h"
 #include "meas/inline/hadron/inline_prop_and_matelem_distillation_superb_w.h"
+#include "meas/inline/hadron/inline_prop_and_matelem_distillation_dd_superb_w.h"
 #include "meas/inline/hadron/inline_matelem_distillation_w.h"
 #include "meas/inline/hadron/inline_prop_and_matelem_distillation2_w.h"
 #include "meas/inline/hadron/inline_prop_matelem_lm_colorvec_w.h"
 #include "meas/inline/hadron/inline_baryon_matelem_colorvec_w.h"
 #include "meas/inline/hadron/inline_baryon_matelem_colorvec_superb_w.h"
+#include "meas/inline/hadron/inline_baryon_matelem_colorvec_dd_superb_w.h"
 #include "meas/inline/hadron/inline_baryon_matelem_colorvec_ylm_superb_w.h"
 #include "meas/inline/hadron/inline_meson_matelem_colorvec_w.h"
 #include "meas/inline/hadron/inline_tetraquark_matelem_colorvec_w.h"
@@ -191,6 +193,7 @@ namespace Chroma
 	success &= InlinePropAndMatElemColorVecEnv::registerAll();
 #ifdef BUILD_SB
 	success &= InlinePropAndMatElemDistillationSuperbEnv::registerAll();
+	success &= InlinePropAndMatElemDistillationDDSuperbEnv::registerAll();
 	success &= InlineUnsmearedHadronNodeDistillationSuperbEnv::registerAll();
 	success &= InlineEigenvaluesSuperbEnv::registerAll();
 #endif
@@ -208,6 +211,7 @@ namespace Chroma
 	success &= InlineBaryonMatElemColorVecEnv::registerAll();
 #ifdef BUILD_SB
 	success &= InlineBaryonMatElemColorVecSuperbEnv::registerAll();
+	success &= InlineBaryonMatElemColorVecDDSuperbEnv::registerAll();
 	success &= InlineBaryonMatElemColorVecYlmSuperbEnv::registerAll();
 #endif
 	success &= InlineMesonMatElemColorVecEnv::registerAll();
