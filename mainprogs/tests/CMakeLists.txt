@@ -116,16 +116,13 @@ foreach( EXEC ${ChromaSingleExecs})
 endforeach()
 
 # Standalone kernel test of the factorized baryon two-point contraction: header-only, no Chroma
-# or QDP dependency. It is not linked against chromalib so that it only uses the C++ compiler's
-# OpenMP runtime (linking chromalib can also pull in a Fortran OpenMP runtime).
+# or QDP dependency, so it is not linked against chromalib (which can pull in a second, Fortran
+# OpenMP runtime). It needs no OpenMP setup of its own: it uses the global compiler flags, and
+# without OpenMP the pragmas are simply ignored.
 add_executable( t_factorized_baryon_2pt_kernel t_factorized_baryon_2pt_kernel.cc )
 set_target_properties( t_factorized_baryon_2pt_kernel PROPERTIES CXX_STANDARD 17 )
 target_include_directories( t_factorized_baryon_2pt_kernel PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../lib )
-find_package(OpenMP COMPONENTS CXX)
-if( OpenMP_CXX_FOUND )
-  target_link_libraries( t_factorized_baryon_2pt_kernel PRIVATE OpenMP::OpenMP_CXX )
-endif()
 
 # The GTest ones
 add_library(GTest ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/gtest/gtest-all.cc)
