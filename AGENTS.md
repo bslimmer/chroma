@@ -165,10 +165,29 @@ The current feature work has four closely related threads:
    - shared helpers (geometry, cut links, parent temporal phase, parent-file
      projector reader), also used by the prototype:
      `lib/util/ferm/factorized_distillation.{h,cc}`
-   - projectors live on frozen slices adjacent to the source child's active
-     region and are read from one parent-lattice colorvec file
-     (`projector_colorvec_files`, MOD or fingerprint s3t); both sides are
-     solved from the projector sources; all XML times are parent-global
+   - version 2 (current): overlapping (Ce/Giusti/Schaefer) factorization
+     only, replacing the v1 non-overlap scheme; both children use active
+     domain [1, Lc-2] with links rooted on local 0, Lc-2 and the wrap Lc-1
+     zeroed; LEFT = -V^dag D_snk^-1 D_hop phi (sink child, hop onto local
+     1, Lc-2), RIGHT = phi^dag D_src^-1 V via gamma5-hermiticity;
+     requires `SIMPLE_FERM_STATE` and `frozen_width >= 3`
+   - `projector_type`: `distillation_vecs` (Laplacian vectors per spin from
+     a parent colorvec file, optional `projector_phase`) or
+     `singular_vectors` (parent `EDGE_SVD_PROJECTORS_SUPERB` overlap file via
+     `svd_basis_file`, remapped to child-local slices; needs `cut_left = 0`,
+     source child 0, zero phase); one merged projector index o = b*P_b + l
+   - output formats: tensor `ijkPQRbtdmh` (`format_version = 3`; `b` = block
+     triple, size 1 when unpacked), intermediate `nSoth` (unchanged, version 2);
+     all XML times are parent-global
+   - version 3 size reductions (opt-in, exact only under the spec's
+     requirements): `spin_components = dp_upper | dp_lower` keeps two
+     Dirac-Pauli spin components per quark slot (R1: the operators use only
+     `(1 +/- gamma_4)/2` components), `antisymmetric_packing = true` stores
+     block triples alpha <= beta <= gamma of the merged projector index (R2:
+     left = middle = right displacement for every entry; enforced, plus a
+     numerical elemental antisymmetry check); helpers `SpinComponents` and
+     `BlockPacking` in `factorized_distillation.{h,cc}`; checker mode
+     `COMPARE_TENSORS`
    - the fermion state must not smear in time (`orthog_dir` = decay dir)
    - checker: `mainprogs/tests/t_factorized_baryon_tensor.cc`
    - end-to-end validation: `tests/factorized_baryon_tensor/run_validation.sh`
@@ -262,8 +281,10 @@ Current verification targets:
 - `tests/factorized_baryon_tensor/run_validation.sh` (needs a superbblas +
   PRIMME build with `chroma`, `gauge_subdomain_split` and
   `t_factorized_baryon_tensor`; set `CHROMA_BUILD`) should end with "All
-  factorized baryon tensor validation steps passed", for both
-  `FROZEN_WIDTH=1` and `FROZEN_WIDTH=2`.
+  factorized baryon tensor validation steps passed"; validated (v2,
+  overlap) with `FROZEN_WIDTH=3`/`4` and `CUT1=7`/`8` (odd CUT1 exercises
+  the singular-vector parity swap), and with the v3 reduction checks for
+  `CUT1=7`, `FROZEN_WIDTH=3`/`4`.
 - Known QDPXX issue: with the tested `localbinarydb` QDPXX branch, writing
   FILEDB (MOD) colorvec files (`CREATE_COLORVECS_SUPERB` with
   `write_fingerprint = false`) aborts with SIGFPE in

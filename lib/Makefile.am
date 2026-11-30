@@ -351,6 +351,7 @@ nobase_include_HEADERS = \
 	util/gauge/gauge_startup.h \
 	util/gauge/gauge_subdomain_split.h \
 	util/ferm/factorized_distillation.h \
+	util/ferm/factorized_baryon_2pt.h \
 	util/gauge/gauge_init.h \
 	util/gauge/gauge_init_factory.h \
 	util/gauge/gauge_init_aggregate.h \
@@ -923,6 +924,7 @@ nobase_include_HEADERS += \
 	meas/inline/hadron/inline_prop_and_matelem_colorvec_w.h \
 	meas/inline/hadron/inline_prop_and_matelem_distillation_w.h \
 	meas/inline/hadron/inline_prop_and_matelem_distillation_superb_w.h \
+	meas/inline/hadron/inline_factorized_baryon_tensor_distillation_superb_w.h \
 	meas/inline/hadron/inline_edge_svd_projectors_superb_w.h \
 	meas/inline/hadron/inline_matelem_distillation_w.h \
 	meas/inline/hadron/inline_prop_and_matelem_distillation2_w.h \
@@ -1862,6 +1864,7 @@ libchroma_a_SOURCES += \
 	meas/inline/hadron/inline_prop_and_matelem_colorvec_w.cc \
 	meas/inline/hadron/inline_prop_and_matelem_distillation_w.cc \
 	meas/inline/hadron/inline_prop_and_matelem_distillation_superb_w.cc \
+	meas/inline/hadron/inline_factorized_baryon_tensor_distillation_superb_w.cc \
 	meas/inline/hadron/inline_edge_svd_projectors_superb_w.cc \
 	meas/inline/hadron/inline_matelem_distillation_w.cc \
 	meas/inline/hadron/inline_prop_and_matelem_distillation2_w.cc \

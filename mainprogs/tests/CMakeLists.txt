@@ -29,6 +29,8 @@ set(ChromaSingleExecs
 	t_gauge_subdomain_split
 	t_gauge_subdomain_gauge_hmc_validation
 	t_glueball_0pp_corr
+	t_factorized_baryon_tensor
+	t_factorized_baryon_2pt_kernel
 	t_qactden_0mp_corr
 	t_hmc_momentum_bc_autodiscovery
 	t_temporal_zone_gaugebc
