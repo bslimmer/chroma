@@ -1012,7 +1012,7 @@ where $P=\sum_t H(t)H(t)^\dagger$ is a projector onto the *frozen* time-slices, 
 * the left piece, $Q_l(t_0,t) = -V(S_0,t_0)^\dagger D(S_0,S_0)^{-1} H(S_0,t)$, and
 * the right piece, $Q_r(t,t_1) = H(S_0,t)^\dagger D(S_0,S_1) D(S_1,S_1)^{-1} V(S_1,t_1)$.
 
-The perambulator factors are contracted with the baryon elementals and averaged over the ensemble. In the spirit of `redstar`, the stored baryons have two open spin indices for each leg, one to be constracted with the operator to build on the sink and on the source, and the othe spin will be contracted with another elemental.
+The perambulator factors are contracted with the baryon elementals and averaged over the ensemble. In the spirit of `redstar`, the stored baryons have two open spin indices for each leg, one to be contracted with the operator to build on the sink and on the source, and the othe spin will be contracted with another elemental on the graph.
 
 The typical workflow is:
 
