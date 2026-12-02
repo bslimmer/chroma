@@ -145,8 +145,7 @@ bin_PROGRAMS = chroma  \
         cfgtransf \
         const_hmc hmc smd spectrum_s \
         gluecor_measure \
-        gauge_subdomain_split gauge_subdomain_stitch \
-        factorized_baryon_2pt
+        gauge_subdomain_split gauge_subdomain_stitch
 bin_PROGRAMS += compare_gauge
 
 # Wilson specific programs
@@ -197,7 +196,6 @@ compare_gauge_SOURCES= compare_gauge.cc
 gluecor_measure_SOURCES= gluecor_measure.cc
 gauge_subdomain_split_SOURCES= gauge_subdomain_split.cc
 gauge_subdomain_stitch_SOURCES= gauge_subdomain_stitch.cc
-factorized_baryon_2pt_SOURCES= factorized_baryon_2pt.cc
 
 #
 # The latter rule will always try to rebuild libchroma.a when you 

@@ -23,8 +23,6 @@
 #  include "util/ferm/superb_contractions.h"
 #endif
 
-#include <array>
-#include <complex>
 #include <functional>
 #include <map>
 #include <string>
@@ -95,51 +93,6 @@ namespace Chroma
     multi1d<LatticeColorMatrix> applyParentTemporalPhase(const multi1d<LatticeColorMatrix>& u,
 							 const FactorizedPropGeometry& geometry,
 							 const Real& phase);
-
-    //! Operator-side spin components kept in the factorized baryon tensors
-    /*!
-     * name = "all": B is the identity (Ns components, DeGrand-Rossi basis).
-     * name = "dp_upper" / "dp_lower": B[S][a] = U[S][a0 + a] with U = DiracToDRMat(),
-     * a0 = 0 / 2, i.e. the upper / lower Dirac-Pauli components, which span the range of
-     * (1 + gamma_4)/2 / (1 - gamma_4)/2 in chroma's basis (checked on construction).
-     * A tensor index S of a sink quark field is reduced with conj(B[S][a]), one of a source
-     * antiquark field with B[S][a] (specs/hier/factorized_baryon_tensors.md).
-     */
-    struct SpinComponents {
-      std::string name;
-      int size;			       ///< Ns_r
-      std::vector<std::complex<double>> B; ///< row-major Ns x size, B[S * size + a]
-
-      SpinComponents() : size(0) {}
-      explicit SpinComponents(const std::string& name);
-      std::complex<double> at(int S, int a) const { return B[S * size + a]; }
-    };
-
-    //! Antisymmetric block packing of the three merged projector indices
-    /*!
-     * The merged projector index (size M) is split into nb = M / Bo blocks of size Bo. Only the
-     * block triples alpha <= beta <= gamma are stored, enumerated lexicographically with alpha
-     * outermost. nb = 1 (Bo = M) is the unpacked tensor.
-     */
-    struct BlockPacking {
-      int M = 0, Bo = 0, nb = 0, NB = 0;
-      std::vector<int> table;			 ///< nb^3 -> triple index (or -1)
-      std::vector<std::array<int, 3>> triples; ///< triple index -> (alpha, beta, gamma)
-
-      BlockPacking() {}
-      BlockPacking(int M, int Bo);
-
-      //! Smallest divisor Bo of M with M / Bo <= max_blocks
-      static int autoBlockSize(int M, int max_blocks = 16);
-
-      //! Index of the block triple (a <= b <= c)
-      int index(int a, int b, int c) const { return table[((std::size_t)a * nb + b) * nb + c]; }
-
-      //! Where entry (o1, o2, o3) of the full tensor is stored: block triple index, the slot
-      //! order after the stable sort by block (perm[n] = original slot stored in slot n), and
-      //! the sign of that permutation
-      void locate(int o1, int o2, int o3, int& triple, std::array<int, 3>& perm, int& sign) const;
-    };
 
 #ifdef BUILD_SB
     //! Return n zero-initialized LatticeFermion's
@@ -281,49 +234,6 @@ namespace Chroma
     //! Read the first `rank` vectors of each of `slices` from a basis file
     EdgeSVDBasis readEdgeSVDBasis(const std::string& file, const std::vector<int>& slices,
 				  int rank);
-
-    //------------------------------------------------------------------------
-    // Child-local overlapping factorization, see specs/hier/factorized_baryon_tensors.md
-    //------------------------------------------------------------------------
-
-    //! Cut field of a child in the overlapping factorization
-    /*!
-     * Zeroes the t links rooted on child-local slices 0 and Lc-2, so that the
-     * domain [1, Lc-2] is decoupled. On the source child this is Omega_src (the
-     * sink-only buffer slices 0 and Lc-1 are cut off); on the sink child it is
-     * Omega_snk (the zeroed links are the hops from the projector slices). The
-     * child's periodic wrap (rooted on Lc-1) is cut too: it is not a parent link,
-     * and with an odd Lc it would break even-odd preconditioning.
-     */
-    multi1d<LatticeColorMatrix> overlapChildCutField(const multi1d<LatticeColorMatrix>& u,
-						     const FactorizedPropGeometry& geometry);
-
-    //! Child-local zeroed-link slices of overlapChildCutField (0, Lc-2 and Lc-1)
-    multi1d<int> overlapChildCutSlices(const FactorizedPropGeometry& geometry);
-
-    //! Throw if a parent edge-SVD basis file does not fit a child-local run
-    /*!
-     * Checks the parent lattice size (from the sidecar plan), decay_dir, the
-     * overlapping path, frozen width and cut1, the projector slices (parent-global,
-     * same order as in the file), the rank and the fermion action.
-     */
-    void checkEdgeSVDBasisInfoForChild(const EdgeSVDBasisInfo& info,
-				       const GaugeSubdomainSplitPlan& plan, int decay_dir,
-				       const std::vector<int>& global_slices, int rank,
-				       const std::string& fermact_xml);
-
-    //! Read the first `rank` vectors of parent-global slices from a parent basis file
-    /*!
-     * Slice global_slices[i] is placed at child-local slice local_slices[i]; the
-     * result is keyed by the local slice. The file stores the parent even-odd
-     * layout, so the parity label X is swapped when global and local slice differ
-     * by an odd number. Checks orthonormality to 1e-5 and returns, per slice, a
-     * checksum that does not depend on the layout (identical on both children).
-     */
-    EdgeSVDBasis readEdgeSVDBasisForChild(const std::string& file,
-					  const std::vector<int>& global_slices,
-					  const std::vector<int>& local_slices, int rank,
-					  int parent_Lt, std::vector<double>* checksums = nullptr);
 #endif
 
   } // namespace FactorizedDistillation

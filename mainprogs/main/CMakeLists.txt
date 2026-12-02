@@ -19,7 +19,6 @@ set( ChromaMain_EXECUTABLES
     gluecor_measure
     gauge_subdomain_split
     gauge_subdomain_stitch
-    factorized_baryon_2pt
     collect_propcomp 
     qpropgfix qproptrev 
     qpropqio  
@@ -52,7 +51,7 @@ foreach( EXEC ${ChromaMain_EXECUTABLES})
   target_link_libraries( ${EXEC} PUBLIC Chroma::chromalib )
 endforeach()
 
-INSTALL( TARGETS hmc const_hmc chroma purgaug cfgtransf smd compare_gauge gluecor_measure gauge_subdomain_split gauge_subdomain_stitch factorized_baryon_2pt
+INSTALL( TARGETS hmc const_hmc chroma purgaug cfgtransf smd compare_gauge gluecor_measure gauge_subdomain_split gauge_subdomain_stitch
 		 EXPORT ChromaTargets
 		 ARCHIVE DESTINATION lib
  		 LIBRARY  DESTINATION lib
