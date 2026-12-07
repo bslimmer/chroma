@@ -58,98 +58,42 @@ namespace Chroma
   namespace InlinePropAndMatElemDistillationDDSuperbEnv
   {
     //----------------------------------------------------------------------
-    // Extract timeslices [t0,t1) of u_full into a gauge field living on its
-    // own (Lx,Ly,Lz,t1-t0) lattice.
+    // Return a copy of u_full with the two temporal links that connect the
+    // domain [t0, t0+tsize) to its complement set to zero:
+    //   U_t(x, t0-1)        (hop t0-1      -> t0)
+    //   U_t(x, t0+tsize-1)  (hop t0+tsize-1 -> t0+tsize)
+    // The Dirac operator built from the result is block diagonal between the
+    // domain and its complement, so a solve with a source inside one domain
+    // gives D(S,S)^-1 with Dirichlet cuts, on the FULL lattice and with global
+    // time coordinates. The global QDP Layout is never changed (QDP-JIT bakes
+    // Layout::sitesOnNode() into every cached kernel, so re-creating the Layout
+    // mid-run makes later kernels index out of bounds).
     //
-    // PRECONDITION:  QDP::Layout is currently set to the FULL lattice size
-    //                that u_full lives on.
-    // POSTCONDITION: QDP::Layout is set to the SUB lattice size
-    //                (Lx,Ly,Lz,t1-t0). The caller is responsible for putting
-    //                the Layout back afterwards if it needs the full lattice
-    //                again (e.g. before extracting the second window).
+    // NOTE: the clover term is computed from these links too, so the clover
+    // leaves on the slices next to the cuts lose the terms that use the cut
+    // link (same as zeroing the wrap links in the research code).
     //----------------------------------------------------------------------
-    multi1d<LatticeColorMatrix> extractTimeslices(const multi1d<LatticeColorMatrix>& u_full, int t0,
-						  int tsize)
+    multi1d<LatticeColorMatrix> cutTemporalLinks(const multi1d<LatticeColorMatrix>& u_full, int t0,
+						 int tsize)
     {
-      multi1d<int> nrow_full = Layout::lattSize();
-      const int Nt_sub = tsize;
-      t0 = SB::normalize_coor(t0, nrow_full[Nd - 1]);
-      if (Nt_sub <= 0)
+      const int Lt = Layout::lattSize()[Nd - 1];
+      if (tsize <= 0 || tsize >= Lt)
       {
-	QDPIO::cerr << "extractTimeslices: invalid range" << std::endl;
+	QDPIO::cerr << "cutTemporalLinks: invalid range" << std::endl;
 	QDP_abort(1);
       }
+      const int t_cut0 = SB::normalize_coor(t0 - 1, Lt);
+      const int t_cut1 = SB::normalize_coor(t0 + tsize - 1, Lt);
 
-      long spatial_vol = 1;
-      for (int mu = 0; mu < Nd - 1; ++mu)
-	spatial_vol *= nrow_full[mu];
-      long vol_sub = spatial_vol * Nt_sub;
+      LatticeReal mask = Real(1);
+      mask = where(Layout::latticeCoordinate(Nd - 1) == Integer(t_cut0), LatticeReal(zero), mask);
+      mask = where(Layout::latticeCoordinate(Nd - 1) == Integer(t_cut1), LatticeReal(zero), mask);
 
-      // Host-side buffer, replicated on every rank (peekSite already does the
-      // necessary global communication and returns the same value everywhere).
-      multi1d<multi1d<ColorMatrix>> buf(Nd);
+      multi1d<LatticeColorMatrix> u_cut(Nd);
       for (int mu = 0; mu < Nd; ++mu)
-	buf[mu].resize(vol_sub);
-
-      // --- Step 1: read the requested timeslices out of u_full on the FULL layout ---
-      {
-	multi1d<int> coord(Nd);
-	for (int t = t0, i = 0; i < tsize; ++i)
-	{
-	  coord[Nd - 1] = SB::normalize_coor(t, nrow_full[Nd - 1]);
-	  for (long s = 0; s < spatial_vol; ++s)
-	  {
-	    long rem = s;
-	    for (int mu = 0; mu < Nd - 1; ++mu)
-	    {
-	      coord[mu] = rem % nrow_full[mu];
-	      rem /= nrow_full[mu];
-	    }
-
-	    long sub_site = i + Nt_sub * s; // must match Step 2's indexing
-
-	    for (int mu = 0; mu < Nd; ++mu)
-	      buf[mu][sub_site] = peekSite(u_full[mu], coord);
-	  }
-	}
-      }
-
-      // --- Step 2: switch the global Layout to the smaller lattice ---
-      multi1d<int> nrow_sub = nrow_full;
-      nrow_sub[Nd - 1] = Nt_sub;
-
-      Layout::destroy();
-      Layout::setLattSize(nrow_sub);
-      Layout::create();
-
-      // --- Step 3: re-insert the buffered links on the new (sub) layout ---
-      multi1d<LatticeColorMatrix> u_sub(Nd);
-      for (int mu = 0; mu < Nd; ++mu)
-	u_sub[mu] = zero;
-
-      {
-	multi1d<int> coord(Nd);
-	for (int t = 0; t < Nt_sub; ++t)
-	{
-	  coord[Nd - 1] = t;
-	  for (long s = 0; s < spatial_vol; ++s)
-	  {
-	    long rem = s;
-	    for (int mu = 0; mu < Nd - 1; ++mu)
-	    {
-	      coord[mu] = rem % nrow_sub[mu];
-	      rem /= nrow_sub[mu];
-	    }
-
-	    long sub_site = t + Nt_sub * s;
-
-	    for (int mu = 0; mu < Nd; ++mu)
-	      pokeSite(u_sub[mu], buf[mu][sub_site], coord);
-	  }
-	}
-      }
-
-      return u_sub;
+	u_cut[mu] = u_full[mu];
+      u_cut[Nd - 1] = mask * u_full[Nd - 1];
+      return u_cut;
     }
 
     LatticeFermion toLatticeFermion(const SB::Tensor<Nd + 5, SB::Complex>& chi, int t_source)
@@ -444,7 +388,6 @@ namespace Chroma
 
       // Will use TimeSliceSet-s a lot
       const int decay_dir = params.param.contract.decay_dir;
-      const multi1d<int> nrow = Layout::lattSize();
       const int Lt        = Layout::lattSize()[decay_dir];
 
       // A sanity check
@@ -630,7 +573,7 @@ namespace Chroma
 	left_dom_t0, SB::normalize_coor(left_dom_t0 + left_dom_size - 1, Lt)};
       const std::vector<int> right_frozen_t_sources{
 	SB::normalize_coor(left_dom_t0 - 1, Lt),
-	SB::normalize_coor(left_dom_t0 + left_dom_size + 1, Lt)};
+	SB::normalize_coor(left_dom_t0 + left_dom_size, Lt)};
       const int frozen_num_vecs = params.param.contract.frozen_num_vecs;
       std::vector<SB::Tensor<Nd + 3, SB::Complex>> frozen_colorvecs;
       {
@@ -645,18 +588,15 @@ namespace Chroma
 	SB::closeColorvecStorage(frozenColorvecsSto);
       }
 
+      // Gauge field with the links between the left and right domains cut: the operator is
+      // block diagonal, so one solver gives D(S0,S0)^-1 and D(S1,S1)^-1 on the full lattice
+      QDPIO::cout << "Try the various factories" << std::endl;
+      const auto u_dd = cutTemporalLinks(u, left_dom_t0, left_dom_size);
+      SB::ChimeraSolver PP{params.param.prop.fermact, params.param.prop.invParam, u_dd};
+
       {
 	StopWatch swatch;
 	swatch.reset();
-	QDPIO::cout << "Try the various factories" << std::endl;
-
-	// Select the gauge fields on the left domain
-	// WARNING: now the lattice layout is restricted to the left domain
-	const auto u_left = extractTimeslices(u, params.param.contract.left_dom_t0,
-					      params.param.contract.left_dom_size);
-
-	// Initialize fermion action and create the solver
-	SB::ChimeraSolver PP{params.param.prop.fermact, params.param.prop.invParam, u_left};
 
 	// Read in the source along with relevant information.
 	SB::ColorvecsStorage colorvecsSto =
@@ -676,12 +616,11 @@ namespace Chroma
 	     ++frozen_t_source_index)
 	{
 	  const auto frozen_t_source = frozen_t_sources.at(frozen_t_source_index);
-	  const auto frozen_t_source_on_left =
-	    SB::normalize_coor(frozen_t_source - left_dom_t0, Lt);
+	  const auto frozen_t_source_on_left = frozen_t_source; // global time
 	  QDPIO::cout << "frozen t_source = " << frozen_t_source << std::endl;
-	  const auto first_t_sink_on_left = SB::normalize_coor(first_t_sink - left_dom_t0, Lt);
+	  const auto first_t_sink_on_left = first_t_sink; // global time
 	  SB::Tensor<Nd + 3, SB::Complex> sink_colorvec = SB::getColorvecs<SB::Complex>(
-	    colorvecsSto, u_left, decay_dir, first_t_sink_on_left, num_t_sinks, num_vecs, "cxyzXnt",
+	    colorvecsSto, u, decay_dir, first_t_sink_on_left, num_t_sinks, num_vecs, "cxyzXnt",
 	    SB::Coor<3>{{}}, SB::OnDefaultDevice);
 
 	  for (const auto& it : sink_phasing_pairs)
@@ -750,112 +689,214 @@ namespace Chroma
 	swatch.stop();
 	QDPIO::cout << "Propagators computed: time= " << swatch.getTimeInSeconds() << " secs"
 		    << std::endl;
-
-	// Restore layout
-	Layout::destroy();
-	Layout::setLattSize(nrow);
-	Layout::create();
       }
 
+      // ------------------------------------------------------------------------------------
+      // Right piece
+      //
+      //   Q_r[n,q; N,s](t1) = <H_n e_q| D01 D11^-1 |V_N e_s>
+      //
+      // where H_n e_q is a frozen vector with spin q on a frozen slice tb of the left domain and
+      // V_N e_s is a source vector with spin s at t1 in the right domain. By g5-hermiticity
+      //
+      //   conj(Q_r[n,q; N,s]) = <V_N e_s| g5 D11^-1 D10 g5 |H_n e_q>.
+      //
+      // The hop D10 from tb to its neighbour tb' in the right domain is the Wilson hopping term,
+      // (spin projector) x (temporal link), so it factorizes:
+      //
+      //   D10 g5 (H_n x e_q) = chi_n x (A e_q),
+      //
+      // with chi_n the link-transported H_n on tb' and A a 4x4 spin matrix (A is measured below
+      // with the fermion action's own operator, and the factorization is checked). Then D11^-1
+      // is only needed on spin-diagonal sources chi_n x e_s', which doInversion supports:
+      //
+      //   Q_r[n,q; N,s] = sum_{S,s'} conj(g5)[s,S] conj(E)[N,n,S,s'] conj(A)[s',q],
+      //   E[N,n,S,s'] = sum_x conj(V_N(x,t1)) (D11^-1 (chi_n x e_s'))_S(x,t1).
+      //
+      // That is 2 x frozen_num_vecs x Ns solves for all the source time-slices at once.
+      // Stored with d=1 and the same label convention as the left piece (see `order` above):
+      // n/N frozen/source vectors, s/q frozen/source spins, p/P frozen/source time-slices,
+      // h/H frozen/source phasings.
+      // ------------------------------------------------------------------------------------
       for (const auto& it : source_phasing_pairs)
       {
-	const auto right_dom_t0 = SB::normalize_coor(left_dom_t0 + left_dom_size, Lt);
-	const auto right_dom_size = Lt - left_dom_size;
-
-	const int phasing_src_idx = it.first;
+	const int phasing_src_idx = it.first; // phasing of the frozen vectors
 	const int frozen_num_vecs = params.param.contract.frozen_num_vecs;
+	const int num_vecs = params.param.contract.num_vecs;
+	const int max_rhs = params.param.contract.max_rhs;
+	const int g5 = Ns * Ns - 1;
 
-	// Replace frozen_colorvecs(t_right) = D^\dagger * frozen_colorvecs(t_left)
-	std::vector<SB::Tensor<Nd + 3, SB::ComplexD>> frozen_colorvecs_on_right;
+	StopWatch swatch;
+	swatch.reset();
+	swatch.start();
+
+	// conj(gamma_5) as a 4x4 matrix with labels sS
+	SB::Tensor<2, SB::Complex> G5c("sS", {Ns, Ns}, SB::OnHost, SB::OnEveryoneReplicated);
+	{
+	  SpinMatrix one = 1.0;
+	  SpinMatrix g5m = Gamma(g5) * one;
+	  for (int i = 0; i < Ns; ++i)
+	  {
+	    for (int j = 0; j < Ns; ++j)
+	    {
+	      Complex c = peekSpin(g5m, i, j);
+	      G5c.set({i, j}, SB::Complex(toDouble(real(c)), -toDouble(imag(c))));
+	    }
+	  }
+	  // small host tensors are contracted OnMaster, as the rest of the contractions here
+	  G5c = G5c.make_sure(SB::none, SB::none, SB::OnMaster);
+	}
+
+	// For each boundary: chi_n on the neighbour slice and conj(A) with labels sq
+	std::vector<SB::Tensor<Nd + 3, SB::Complex>> chi_colorvecs;
+	std::vector<SB::Tensor<2, SB::Complex>> Ac_mats;
 	{
 	  std::istringstream xml_s(params.param.prop.fermact.xml);
 	  XMLReader fermacttop(xml_s);
 	  auto S_f(TheFermionActionFactory::Instance().createObject(
 	    params.param.prop.fermact.id, fermacttop, params.param.prop.fermact.path));
-	  auto state(S_f->createState(u));
-	  LinearOperator<LatticeFermion>* fLinOp = S_f->genLinOp(state);
+	  // NOTE: hold the state in a Handle here; genLinOp only takes a Handle by value and the
+	  // linear operator does not keep it, so a raw pointer would be freed when genLinOp returns
+	  Handle<FermState<LatticeFermion, multi1d<LatticeColorMatrix>, multi1d<LatticeColorMatrix>>>
+	    state(S_f->createState(u));
+	  Handle<LinearOperator<LatticeFermion>> fLinOp(S_f->genLinOp(state));
+	  // links as seen by the operator (boundary conditions and smearing applied); copied so
+	  // they do not depend on the lifetime of the state
+	  const multi1d<LatticeColorMatrix> uf = state->getLinks();
 
-	  for (int frozen_t_source_index = 0; frozen_t_source_index < frozen_t_sources.size();
-	       ++frozen_t_source_index)
+	  for (int b_idx = 0; b_idx < frozen_t_sources.size(); ++b_idx)
 	  {
-	    const auto frozen_t_source = frozen_t_sources.at(frozen_t_source_index);
+	    const int tb = frozen_t_sources.at(b_idx);         // frozen slice, left domain
+	    const int tbp = right_frozen_t_sources.at(b_idx);  // neighbour slice, right domain
+	    const bool forward = (tbp == SB::normalize_coor(tb + 1, Lt));
+	    if (!forward && tbp != SB::normalize_coor(tb - 1, Lt))
+	      throw std::runtime_error("right piece: the neighbour slice is not next to the frozen slice");
 
-	    // Phase the frozen colorvecs
-	    auto frozen_source_phased =
-	      SB::phaseColorvecs(frozen_colorvecs.at(frozen_t_source_index), frozen_t_source,
-				 phasings[phasing_src_idx]);
-	    auto frozen_colorvec_on_right = frozen_colorvecs.at(frozen_t_source_index).like_this();
-	    frozen_colorvec_on_right.set_zero();
-	    frozen_colorvecs_on_right.push_back(frozen_colorvec_on_right);
+	    LatticeReal mask = zero;
+	    {
+	      LatticeReal one_r = Real(1);
+	      mask = where(Layout::latticeCoordinate(Nd - 1) == Integer(tbp), one_r, mask);
+	    }
 
-	    // Multiply the phased frozen colorvecs with D to get them on the right domain
-	    LatticeFermion fcl_in = zero, aux;
-	    LatticeFermion fcl_out = zero;
-	    const int g5 = Ns * Ns - 1;
+	    auto frozen_phased =
+	      SB::phaseColorvecs(frozen_colorvecs.at(b_idx), tb, phasings[phasing_src_idx]);
+	    auto chi = frozen_phased.like_this();
+	    chi.set_zero();
+
+	    std::array<std::array<std::complex<double>, Ns>, Ns> A{}; // A[s'][q]
+	    double max_rel_res = 0;
+
 	    for (int i = 0; i < frozen_num_vecs; ++i)
 	    {
-	      frozen_source_phased.kvslice_from_size({{'n', i}}, {{'n', 1}})
-		.copyTo(
-		  SB::asTensorView(fcl_in).kvslice_from_size({{'t', frozen_t_source}}, {{'t', 1}}));
-	      fcl_out = zero;
-	      aux = Gamma(g5) * fcl_in;
-	      (*fLinOp)(fcl_out, aux, PLUS);
-	      aux = Gamma(g5) * fcl_out;
-	      SB::asTensorView(aux)
-		.kvslice_from_size({{'t', right_frozen_t_sources.at(frozen_t_source_index)}},
-				   {{'t', 1}})
-		.copyTo(frozen_colorvec_on_right.kvslice_from_size({{'n', i}}, {{'n', 1}}));
-	    }
-	  }
+	      // H_i on slice tb, spin component 0
+	      LatticeFermion f0 = zero;
+	      frozen_phased.kvslice_from_size({{'n', i}}, {{'n', 1}})
+		.copyTo(SB::asTensorView(f0).kvslice_from_size({{'t', tb}}, {{'t', 1}}));
+	      LatticeColorVector cv = peekSpin(f0, 0);
 
-	  delete fLinOp;
+	      // chi_i: H_i transported to tb' with the temporal link
+	      LatticeColorVector chi_i;
+	      if (forward)
+		chi_i = shift(adj(uf[Nd - 1]) * cv, BACKWARD, Nd - 1);
+	      else
+		chi_i = uf[Nd - 1] * shift(cv, FORWARD, Nd - 1);
+	      chi_i = mask * chi_i;
+	      const double chi_norm2 = toDouble(norm2(chi_i));
+	      if (!(chi_norm2 > 0))
+		throw std::runtime_error("right piece: a transported frozen vector vanishes");
+
+	      for (int q = 0; q < Ns; ++q)
+	      {
+		// eta = (D g5 (H_i x e_q)) restricted to tb', i.e. D10 g5 (H_i x e_q)
+		LatticeFermion src = zero, eta = zero;
+		pokeSpin(src, cv, q);
+		LatticeFermion g5src = Gamma(g5) * src;
+		(*fLinOp)(eta, g5src, PLUS);
+		eta = mask * eta;
+
+		// Measure A from the first vector; check the factorization on all of them
+		if (i == 0)
+		{
+		  for (int sp = 0; sp < Ns; ++sp)
+		  {
+		    LatticeColorVector eta_sp = peekSpin(eta, sp);
+		    DComplex c = innerProduct(chi_i, eta_sp);
+		    A[sp][q] = std::complex<double>(toDouble(real(c)), toDouble(imag(c))) / chi_norm2;
+		  }
+		}
+		LatticeFermion model = zero;
+		for (int sp = 0; sp < Ns; ++sp)
+		{
+		  Complex a = cmplx(Real(A[sp][q].real()), Real(A[sp][q].imag()));
+		  LatticeColorVector tmp = a * chi_i;
+		  pokeSpin(model, tmp, sp);
+		}
+		const double eta_n2 = toDouble(norm2(eta));
+		const double res_n2 = toDouble(norm2(eta - model));
+		if (eta_n2 > 0)
+		  max_rel_res = std::max(max_rel_res, std::sqrt(res_n2 / eta_n2));
+	      }
+
+	      // Store chi_i as a colorvec on tb'
+	      LatticeFermion chi_f = zero;
+	      pokeSpin(chi_f, chi_i, 0);
+	      SB::asTensorView(chi_f)
+		.kvslice_from_size({{'t', tbp}, {'s', 0}}, {{'t', 1}, {'s', 1}})
+		.copyTo(chi.kvslice_from_size({{'n', i}}, {{'n', 1}}));
+	    }
+
+	    QDPIO::cout << "Right piece: hop " << tb << " -> " << tbp
+			<< ", spin matrix A (rows s', cols q):" << std::endl;
+	    for (int sp = 0; sp < Ns; ++sp)
+	    {
+	      QDPIO::cout << "   ";
+	      for (int q = 0; q < Ns; ++q)
+		QDPIO::cout << " (" << A[sp][q].real() << "," << A[sp][q].imag() << ")";
+	      QDPIO::cout << std::endl;
+	    }
+	    QDPIO::cout << "Right piece: max relative residual of the hop factorization = "
+			<< max_rel_res << std::endl;
+	    if (!(max_rel_res < 1e-10))
+	      throw std::runtime_error(
+		"right piece: the boundary hop does not factorize as chi x (A e_q); is the fermion "
+		"action a nearest-neighbour Wilson-type action?");
+
+	    SB::Tensor<2, SB::Complex> Ac("sq", {Ns, Ns}, SB::OnHost, SB::OnEveryoneReplicated);
+	    for (int sp = 0; sp < Ns; ++sp)
+	      for (int q = 0; q < Ns; ++q)
+		Ac.set({sp, q}, SB::Complex(std::conj(A[sp][q])));
+	    chi_colorvecs.push_back(chi);
+	    Ac_mats.push_back(Ac.make_sure(SB::none, SB::none, SB::OnMaster));
+	  }
 	}
 
-	StopWatch swatch;
-	swatch.reset();
-	QDPIO::cout << "Try the various factories" << std::endl;
-
-	// Select the gauge fields on the left domain
-	// WARNING: now the lattice layout is restricted to the right domain
-	const auto u_right = extractTimeslices(u, right_dom_t0, right_dom_size);
-
-	// Initialize fermion action and create the solver
-	SB::ChimeraSolver PP{params.param.prop.fermact, params.param.prop.invParam, u_right};
-
-	// Read in the source along with relevant information.
+	// Source distillation vectors on the source time-slices (global times)
 	SB::ColorvecsStorage colorvecsSto =
 	  SB::openColorvecStorage(params.named_obj.right_colorvec_files);
+	SB::Tensor<Nd + 3, SB::Complex> source_colorvec = SB::getColorvecs<SB::Complex>(
+	  colorvecsSto, u, decay_dir, first_t_source, num_t_sources, num_vecs, "cxyzXnt",
+	  SB::Coor<3>{{}}, SB::OnDefaultDevice);
 
-	swatch.start();
-
-	//
-	// Loop over the source color and spin, creating the source
-	// and calling the relevant propagator routines.
-	//
-	const int num_vecs = params.param.contract.num_vecs;
-	const int max_rhs = params.param.contract.max_rhs;
-
-	// Loop over each frozen time source at the interior of the left domain
-	for (int frozen_t_source_index = 0; frozen_t_source_index < frozen_t_sources.size();
-	     ++frozen_t_source_index)
+	for (int b_idx = 0; b_idx < frozen_t_sources.size(); ++b_idx)
 	{
-	  const auto frozen_t_source = right_frozen_t_sources.at(frozen_t_source_index);
-	  const auto frozen_t_source_on_right =
-	    SB::normalize_coor(frozen_t_source - right_dom_t0, Lt);
-	  QDPIO::cout << "frozen t_source = " << frozen_t_source << std::endl;
-	  const auto first_t_source_on_right =
-	    SB::normalize_coor(first_t_source - right_dom_t0, Lt);
-	  SB::Tensor<Nd + 3, SB::Complex> sink_colorvec = SB::getColorvecs<SB::Complex>(
-	    colorvecsSto, u_right, decay_dir, first_t_source_on_right, num_t_sources, num_vecs,
-	    "cxyzXnt", SB::Coor<3>{{}}, SB::OnDefaultDevice);
+	  const int tbp = right_frozen_t_sources.at(b_idx);
+	  QDPIO::cout << "frozen t_source = " << frozen_t_sources.at(b_idx)
+		      << " (right-domain solves from t = " << tbp << ")" << std::endl;
+
+	  // conj(E)[N,n,S,s',t] for each source phasing
+	  std::map<int, SB::Tensor<5, SB::Complex>> Ec;
+	  for (int phasing_snk_idx : it.second)
+	    Ec.emplace(phasing_snk_idx,
+		       SB::Tensor<5, SB::Complex>("NnSst",
+						  {num_vecs, frozen_num_vecs, Ns, Ns, num_t_sources},
+						  SB::OnHost, SB::OnMaster));
 
 	  for (int spin_source = 0; spin_source < Ns; ++spin_source)
 	  {
-	    // Invert the source for `spin_source` spin and retrieve `num_tslices` tslices starting from tslice `first_tslice`
-	    // NOTE: s is spin source, and S is spin sink
-	    SB::Tensor<Nd + 5, SB::Complex> quark_solns = SB::doInversion(
-	      PP, frozen_colorvecs_on_right.at(frozen_t_source_index), frozen_t_source_on_right,
-	      first_t_source_on_right, num_t_sources, {spin_source}, max_rhs, "cxyzXnSst");
+	    // Solve D11 psi = chi_n x e_s' on the cut field; keep the source time-slices
+	    SB::Tensor<Nd + 5, SB::Complex> quark_solns =
+	      SB::doInversion(PP, chi_colorvecs.at(b_idx), tbp, first_t_source, num_t_sources,
+			      {spin_source}, max_rhs, "cxyzXnSst");
 
 	    StopWatch snarss1;
 	    snarss1.reset();
@@ -863,40 +904,51 @@ namespace Chroma
 
 	    for (int phasing_snk_idx : it.second)
 	    {
-	      // Phase the sink
-	      auto colorvec_snk = SB::phaseColorvecs(sink_colorvec, first_t_source_on_right,
-						     phasings[phasing_snk_idx]);
-
-	      // Contract the distillation elements
-	      // NOTE: N: is colorvec in sink, and n is colorvec in source
+	      auto colorvec_src =
+		SB::phaseColorvecs(source_colorvec, first_t_source, phasings[phasing_snk_idx]);
 	      SB::Tensor<5, SB::Complex> elems("NnSst",
 					       {num_vecs, frozen_num_vecs, Ns, 1, num_t_sources},
 					       SB::OnHost, SB::OnMaster);
-	      elems.contract(colorvec_snk, {{'n', 'N'}}, SB::NotConjugate, quark_solns, {},
+	      elems.contract(colorvec_src, {{'n', 'N'}}, SB::NotConjugate, quark_solns, {},
 			     SB::Conjugate);
-
-	      snarss1.stop();
-	      QDPIO::cout << "Time to contract for one spin source : " << snarss1.getTimeInSeconds()
-			  << " secs" << std::endl;
-
-	      snarss1.reset();
-	      snarss1.start();
-
-	      st.kvslice_from_size(
-		  {{'q', spin_source},
-		   {'P', frozen_t_sources.at(frozen_t_source_index)},
-		   {'p', first_t_source},
-		   {'H', phasing_src_idx},
-		   {'h', phasing_snk_idx},
-		   {'d', 1 /* right */}},
-		  {{'q', 1}, {'P', 1}, {'p', num_t_sources}, {'h', 1}, {'H', 1}, {'d', 1}})
-		.copyFrom(elems.rename_dims({{'S', 's'}, {'t', 'p'}}));
+	      elems.copyTo(
+		Ec.at(phasing_snk_idx).kvslice_from_size({{'s', spin_source}}, {{'s', 1}}));
 	    }
 
 	    snarss1.stop();
-	    QDPIO::cout << "Time to store the props : " << snarss1.getTimeInSeconds() << " secs"
-			<< std::endl;
+	    QDPIO::cout << "Time to contract for one spin source : " << snarss1.getTimeInSeconds()
+			<< " secs" << std::endl;
 	  }
+
+	  StopWatch snarss1;
+	  snarss1.reset();
+	  snarss1.start();
+
+	  for (int phasing_snk_idx : it.second)
+	  {
+	    // Q_r[N,n,t,q,s] = sum_{S,s'} conj(g5)[s,S] conj(E)[N,n,S,s',t] conj(A)[s',q]
+	    auto EA = SB::contract<5>(Ec.at(phasing_snk_idx), Ac_mats.at(b_idx), "s"); // NnStq
+	    auto Qr_rep = SB::contract<5>(EA, G5c, "S");                              // Nntqs
+	    // Relabel to the storage convention: frozen spin q->s, source spin s->q, time t->P
+	    auto Qr_lab = Qr_rep.rename_dims({{'q', 'a'}, {'s', 'b'}, {'t', 'P'}})
+			    .rename_dims({{'a', 's'}, {'b', 'q'}}); // NnPsq
+	    SB::Tensor<5, SB::Complex> Qr("NnPsq",
+					  {num_vecs, frozen_num_vecs, num_t_sources, Ns, Ns},
+					  SB::OnHost, SB::OnMaster);
+	    Qr_lab.copyTo(Qr);
+
+	    st.kvslice_from_size({{'p', frozen_t_sources.at(b_idx)},
+				  {'P', first_t_source},
+				  {'h', phasing_src_idx},
+				  {'H', phasing_snk_idx},
+				  {'d', 1 /* right */}},
+				 {{'p', 1}, {'P', num_t_sources}, {'h', 1}, {'H', 1}, {'d', 1}})
+	      .copyFrom(Qr);
+	  }
+
+	  snarss1.stop();
+	  QDPIO::cout << "Time to store the props : " << snarss1.getTimeInSeconds() << " secs"
+		      << std::endl;
 	}
 
 	// Close colorvecs storage
@@ -905,11 +957,6 @@ namespace Chroma
 	swatch.stop();
 	QDPIO::cout << "Propagators computed: time= " << swatch.getTimeInSeconds() << " secs"
 		    << std::endl;
-
-	// Restore layout
-	Layout::destroy();
-	Layout::setLattSize(nrow);
-	Layout::create();
       }
       pop(xml_out);  // prop_dist
 
