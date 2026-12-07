@@ -845,9 +845,15 @@ namespace Chroma
 	    SB::getColorvecs<SB::Complex>(colorvecsSto, u, params.param.decay_dir, this_tfrom,
 					  this_tsize, params.param.num_vecs, "cxyzXnt");
 
-	  for (const auto& [frozen_phase_and_phase, moms_set] : phase_moms_combos)
+	  for (const auto& combos : phase_moms_combos)
 	  {
-	    const auto [frozen_phase, phase] = frozen_phase_and_phase;
+	    //const auto [frozen_phase, phase] = frozen_phase_and_phase;
+	    const auto& frozen_phase_and_phase = combos.first;
+            const auto& moms_set = combos.second;
+
+	    const auto frozen_phase = frozen_phase_and_phase[0];
+	    const auto phase = frozen_phase_and_phase[1];
+
 	    const int frozen_phase_index =
 	      std::find(unique_phases.begin(), unique_phases.end(), frozen_phase) -
 	      unique_phases.begin();

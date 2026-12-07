@@ -504,7 +504,8 @@ namespace Chroma
       XMLBufferWriter gauge_xml;
       try
       {
-	auto u = TheNamedObjMap::Instance().getData< multi1d<LatticeColorMatrix> >(params.named_obj.gauge_id);
+	//Removing auto type below
+	u = TheNamedObjMap::Instance().getData< multi1d<LatticeColorMatrix> >(params.named_obj.gauge_id);
 	TheNamedObjMap::Instance().get(params.named_obj.gauge_id).getRecordXML(gauge_xml);
       }
       catch( std::bad_cast ) 
@@ -517,6 +518,11 @@ namespace Chroma
 	QDPIO::cerr << name << ": std::map call failed: " << e << std::endl;
 	QDP_abort(1);
       }
+
+      QDPIO::cout << "Gauge field size: " << u.size()
+	                  << std::endl;
+
+      assert(u.size() == Nd);
 
       push(xml_out, "PropDistillation");
       write(xml_out, "update_no", update_no);
