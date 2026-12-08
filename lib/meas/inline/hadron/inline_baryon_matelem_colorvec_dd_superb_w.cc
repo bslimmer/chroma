@@ -27,6 +27,7 @@
 
 #include "meas/inline/io/named_objmap.h"
 
+#include <fstream>
 #include <set>
 
 #define COLORVEC_MATELEM_TYPE_ZERO 0
@@ -50,9 +51,17 @@ namespace Chroma
     inline PropDDStorage open_prop_storage(const std::string& filename, int domain_left_t0,
 					   int domain_left_size, const std::string& mass_label)
     {
-      auto st = SB::StorageTensor<9, SB::ComplexD>(filename);
+      // NOTE: PROP_AND_MATELEM_DISTILLATION_DD_SUPERB stores the order in `DBMetaData/tensorOrder`.
+      // Reading it with `StorageTensor(filename, true, tag)` goes through QDP's XMLReader, which
+      // parses on the primary process only and broadcasts; a failure there leaves the processes
+      // out of step (hang or MPI collective mismatch). So open without reading the order and get
+      // it from the metadata parsed with SB::getOptionsFromXML, which every process does locally.
+      // auto st = SB::StorageTensor<9, SB::ComplexD>(filename);
+      auto st = SB::StorageTensor<9, SB::ComplexD>(filename, false /* don't read the order */);
       // Read options
       std::shared_ptr<SB::Options> ops = SB::getOptionsFromXML(st.metadata);
+      st.order = SB::getOption<std::string>(*ops, "DBMetaData/tensorOrder");
+      SB::detail::check_order<9>(st.order);
 
       // Check the file type
       if (SB::getOption<std::string>(*ops, "DBMetaData/id") != std::string("propElemDDOp"))
@@ -100,6 +109,8 @@ namespace Chroma
 	throw std::runtime_error("prop not found: too many frozen vectors");
       if (num_vecs > st.kvdim().at('N'))
 	throw std::runtime_error("prop not found: too many vectors");
+      if (left_or_right != 0 && left_or_right != 1)
+	throw std::runtime_error("read_prop: left_or_right should be 0 (left) or 1 (right)");
       const int frozen_phasing_index =
 	std::find(phasings.begin(), phasings.end(), frozen_phasing) - phasings.begin();
       if (frozen_phasing_index >= phasings.size())
@@ -109,20 +120,42 @@ namespace Chroma
       if (phasing_index >= phasings.size())
 	throw std::runtime_error("prop not found: phasing not found for the dynamical leg");
 
-      SB::Tensor<4, SB::ComplexD> r("NnSs", {num_vecs, frozen_num_vecs, Ns, Ns}, SB::OnHost,
+      // NOTE: `r` uses the file's label `q` for the sink spin; it is renamed to `S` on return.
+      // (StorageTensor::rename_dims does not compile, so the rename is done on `r`.)
+      SB::Tensor<4, SB::ComplexD> r("Nnqs", {num_vecs, frozen_num_vecs, Ns, Ns}, SB::OnHost,
 				    SB::OnMaster);
       if (num_vecs == 0 || frozen_num_vecs == 0)
-	return r;
+	return r.rename_dims({{'q', 'S'}});
 
+      // Fill with NaN to detect missing data. NOTE: `Tensor::set(coor, v)` and `get(coor)` are
+      // not allowed on OnMaster tensors (they throw), so fill the whole tensor and check the
+      // first element on a replicated copy, so that every process takes the same decision.
       const auto nan = SB::detail::NaN<std::complex<double>>::get();
-      r.set(SB::Coor<4>{{}}, nan);
-      st.kvslice_from_size(
-	  {{'p', frozen_t}, {'h', frozen_phasing_index}, {'P', t}, {'H', phasing_index}},
-	  {{'p', 1}, {'P', 1}, {'h', 1}, {'H', 1}})
+      r.set(nan);
+      // File order is `sqnNpPhHd` (see PROP_AND_MATELEM_DISTILLATION_DD_SUPERB):
+      //   s/q: frozen/sink spin, n/N: frozen/sink vectors, p/P: frozen/sink time,
+      //   h/H: frozen/sink phasing, d: left (0) or right (1) piece.
+      // Every stored dimension of size > 1 must exist in `r` with at least the same size, so
+      // slice `d`, `n` and `N`.
+      st.kvslice_from_size({{'p', frozen_t},
+			    {'h', frozen_phasing_index},
+			    {'P', t},
+			    {'H', phasing_index},
+			    {'d', left_or_right},
+			    {'n', 0},
+			    {'N', 0}},
+			   {{'p', 1},
+			    {'P', 1},
+			    {'h', 1},
+			    {'H', 1},
+			    {'d', 1},
+			    {'n', frozen_num_vecs},
+			    {'N', num_vecs}})
 	.copyTo(r);
-      if (!SB::detail::IsFinite<std::complex<double>>::get(r.get(SB::Coor<4>{{}})))
+      if (!SB::detail::IsFinite<std::complex<double>>::get(
+	    r.make_sure(SB::none, SB::none, SB::OnEveryoneReplicated).get(SB::Coor<4>{{}})))
 	throw std::runtime_error("prop not found: either of the time-slices is not present");
-      return r;
+      return r.rename_dims({{'q', 'S'}});
     }
 
     // Reader for input parameters
@@ -765,12 +798,31 @@ namespace Chroma
 	// NOTE: metadata_xml only has a valid value on Master node; so do a broadcast
 	std::string metadata = SB::broadcast(metadata_xml.str());
 
-	try
+	// NOTE: decide on the master process whether the file exists and broadcast the decision.
+	//       The original try-to-open/else-create pattern is a race with superbblas' file layer
+	//       (rank 0 opens before a barrier, the rest after it): with no file, rank 0 fails before
+	//       the barrier and creates the file while the others then open that new file, so rank 0
+	//       ends one barrier ahead of the rest and a later collective mismatches (Frontier jobs
+	//       6123131, 6123371, 6123667, 6124027).
+	int baryon_file_exists = 0;
+	if (Layout::nodeNumber() == 0)
+	  baryon_file_exists = std::ifstream(params.named_obj.baryon_op_file).good() ? 1 : 0;
+	baryon_file_exists = SB::broadcast(baryon_file_exists);
+
+	// try
+	if (baryon_file_exists)
 	{
 	  // Try to read the file
-	  st = SB::StorageTensor<16, SB::ComplexD>(params.named_obj.baryon_op_file, true,
-						   "tensorOrder");
-	} catch (const std::exception& e)
+	  // NOTE: read the order on every process, see `open_prop_storage`
+	  // st = SB::StorageTensor<16, SB::ComplexD>(params.named_obj.baryon_op_file, true,
+	  //					   "tensorOrder");
+	  st = SB::StorageTensor<16, SB::ComplexD>(params.named_obj.baryon_op_file,
+						   false /* don't read the order */);
+	  st.order = SB::getOption<std::string>(*SB::getOptionsFromXML(st.metadata),
+						"DBMetaData/tensorOrder");
+	  SB::detail::check_order<16>(st.order);
+	  // } catch (const std::exception& e)
+	} else
 	{
 	  // Otherwise, create a new file
 	  st = SB::StorageTensor<16, SB::ComplexD>(
@@ -793,14 +845,18 @@ namespace Chroma
 				    {'f', 2}}),
 	    SB::Sparse, SB::checksum_type::BlockChecksum,
 	    params.param.output_file_is_local ? SB::LocalFSFile : SB::SharedFSFile);
-	  int num_moms = 0;
-	  for (const auto& it : phase_moms_combos)
-	    num_moms += it.second.size();
-	  st.preallocate(params.param.frozen_num_vecs * params.param.frozen_num_vecs *
-			 params.param.frozen_num_vecs * displacement_list.size() * num_moms *
-			 (params.param.num_t_sources + params.param.num_t_sinks) *
-			 sizeof(SB::ComplexD) /
-			 (params.param.output_file_is_local ? Layout::numNodes() : 1));
+	  // NOTE: preallocation disabled. It is only a hint (the sparse storage grows as blocks are
+	  //       written), PROP_AND_MATELEM_DISTILLATION_DD_SUPERB does not preallocate, and the
+	  //       collective MPI_File_preallocate is the last MPI operation before the MPI collective
+	  //       mismatch seen on Frontier (jobs 6123131, 6123371, 6123667).
+	  // int num_moms = 0;
+	  // for (const auto& it : phase_moms_combos)
+	  //   num_moms += it.second.size();
+	  // st.preallocate(params.param.frozen_num_vecs * params.param.frozen_num_vecs *
+	  //		 params.param.frozen_num_vecs * displacement_list.size() * num_moms *
+	  //		 (params.param.num_t_sources + params.param.num_t_sinks) *
+	  //		 sizeof(SB::ComplexD) /
+	  //		 (params.param.output_file_is_local ? Layout::numNodes() : 1));
 	}
       }
 
@@ -810,6 +866,7 @@ namespace Chroma
       // The creation and annihilation operators are the same without the
       // spin matrices.
       //
+      std::cerr << "DDTRACE rank " << Layout::nodeNumber() << ": output storage ready" << std::endl;
       QDPIO::cout << "Building baryon operators" << std::endl;
 
       push(xml_out, "ElementalOps");
@@ -820,8 +877,10 @@ namespace Chroma
       swiss.start();
 
       // Open the file with the propagators
-      const auto prop_db = open_prop_storage(params.named_obj.prop_file, params.param.left_dom_t0,
-					     params.param.left_dom_size, params.param.mass_label);
+      // NOTE: moved inside the try block below, so that an error opening the file is reported
+      //       ("caught error") instead of unwinding with the output storage open
+      // const auto prop_db = open_prop_storage(params.named_obj.prop_file, params.param.left_dom_t0,
+      //					     params.param.left_dom_size, params.param.mass_label);
 
       double time_storing = 0; // total time in writing elementals
 
@@ -829,6 +888,10 @@ namespace Chroma
       //       to avoid hangs
       try
       {
+	const auto prop_db = open_prop_storage(params.named_obj.prop_file, params.param.left_dom_t0,
+					       params.param.left_dom_size, params.param.mass_label);
+	std::cerr << "DDTRACE rank " << Layout::nodeNumber() << ": prop file opened" << std::endl;
+
 	const int max_tslices_in_contraction = params.param.max_tslices_in_contraction == 0
 						 ? params.param.num_t_sinks
 						 : params.param.max_tslices_in_contraction;
@@ -844,6 +907,7 @@ namespace Chroma
 	  SB::Tensor<Nd + 3, SB::Complex> colorvec =
 	    SB::getColorvecs<SB::Complex>(colorvecsSto, u, params.param.decay_dir, this_tfrom,
 					  this_tsize, params.param.num_vecs, "cxyzXnt");
+	  std::cerr << "DDTRACE rank " << Layout::nodeNumber() << ": colorvecs read" << std::endl;
 
 	  for (const auto& combos : phase_moms_combos)
 	  {
@@ -883,6 +947,7 @@ namespace Chroma
 		      const auto t0 = SB::normalize_coor(first_tslice + t, Lt);
 
 		      // Read the perambulator
+		      std::cerr << "DDTRACE rank " << Layout::nodeNumber() << ": reading prop T= " << frozen_t << std::endl;
 		      const auto prop_t =
 			read_prop(prop_db, frozen_phase, frozen_t, params.param.frozen_num_vecs,
 				  phase, t0, params.param.num_vecs, 0 /* left */)
@@ -893,13 +958,13 @@ namespace Chroma
 			tensor.kvslice_from_size({{'t', t}, {'m', m}}, {{'t', 1}, {'m', 1}});
 		      const auto bar_q = SB::contract<5 + 2>(
 			baryon_t.rename_dims({{'i', '$'}}),
-			prop_t.rename_dims({{'v', '$'}, {'w', 'i'}, {'s', 'u'}, {'S', 'U'}}), "S");
+			prop_t.rename_dims({{'v', '$'}, {'w', 'i'}, {'s', 'u'}, {'S', 'U'}}), "$");
 		      const auto bar_qq = SB::contract<5 + 4>(
 			bar_q.rename_dims({{'j', '$'}}),
-			prop_t.rename_dims({{'v', '$'}, {'w', 'j'}, {'s', 'v'}, {'S', 'V'}}), "S");
+			prop_t.rename_dims({{'v', '$'}, {'w', 'j'}, {'s', 'v'}, {'S', 'V'}}), "$");
 		      const auto bar_qqq = SB::contract<5 + 6>(
 			bar_qq.rename_dims({{'k', '$'}}),
-			prop_t.rename_dims({{'v', '$'}, {'w', 'k'}, {'s', 'w'}, {'S', 'W'}}), "S");
+			prop_t.rename_dims({{'v', '$'}, {'w', 'k'}, {'s', 'w'}, {'S', 'W'}}), "$");
 
 		      // Sum the baryon with previous baryons stored
 		      auto st_t = st.kvslice_from_size(
@@ -908,13 +973,15 @@ namespace Chroma
 			 {'m', mom_idx},
 			 {'h', phase_index},
 			 {'H', frozen_phase_index},
-			 {'T', frozen_t}},
-			{{'t', 1}, {'d', 1}, {'m', 1}, {'h', 1}, {'H', 1}, {'T', 1}});
+			 {'T', frozen_t},
+			 {'f', 0 /* left */}},
+			{{'t', 1}, {'d', 1}, {'m', 1}, {'h', 1}, {'H', 1}, {'T', 1}, {'f', 1}});
 		      auto b = bar_qqq.like_this();
 		      b.set_zero();
 		      st_t.copyTo(b);
 		      bar_qqq.addTo(b);
 		      st_t.copyFrom(b);
+		      std::cerr << "DDTRACE rank " << Layout::nodeNumber() << ": baryons written T= " << frozen_t << std::endl;
 		    }
 		  }
 		}
