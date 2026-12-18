@@ -632,6 +632,15 @@ namespace Chroma
 	SB::normalize_coor(left_dom_t0 - 1, Lt),
 	SB::normalize_coor(left_dom_t0 + left_dom_size + 1, Lt)};
 
+      const auto for_nnn = [](int n, auto fun) {
+	const superbblas::Coor<3> size{n, n, n};
+	for (int i = 0; i < n * n * n; ++i)
+	{
+	  const auto& coor = superbblas::detail::indexToCoor(i, size);
+	  fun(coor);
+	}
+      };
+
       //
       // Smear the gauge field if needed
       //
@@ -768,14 +777,14 @@ namespace Chroma
 	try
 	{
 	  // Try to read the file
-	  st = SB::StorageTensor<16, SB::ComplexD>(params.named_obj.baryon_op_file, true,
+	  st = SB::StorageTensor<20, SB::ComplexD>(params.named_obj.baryon_op_file, true,
 						   "tensorOrder");
 	} catch (const std::exception& e)
 	{
 	  // Otherwise, create a new file
-	  st = SB::StorageTensor<16, SB::ComplexD>(
+	  st = SB::StorageTensor<20, SB::ComplexD>(
 	    params.named_obj.baryon_op_file, metadata, order,
-	    SB::kvcoors<16>(order, {{'i', params.param.frozen_num_vecs},
+	    SB::kvcoors<20>(order, {{'i', params.param.frozen_num_vecs},
 				    {'j', params.param.frozen_num_vecs},
 				    {'k', params.param.frozen_num_vecs},
 				    {'u', Ns},
@@ -785,11 +794,15 @@ namespace Chroma
 				    {'V', Ns},
 				    {'W', Ns},
 				    {'t', Lt},
-				    {'T', Lt},
+				    {'A', Lt},
+				    {'B', Lt},
+				    {'C', Lt},
 				    {'d', displacement_list.size()},
 				    {'m', moms.size()},
 				    {'h', phasings.size()},
 				    {'H', phasings.size()},
+				    {'I', phasings.size()},
+				    {'J', phasings.size()},
 				    {'f', 2}}),
 	    SB::Sparse, SB::checksum_type::BlockChecksum,
 	    params.param.output_file_is_local ? SB::LocalFSFile : SB::SharedFSFile);
@@ -863,53 +876,80 @@ namespace Chroma
 		tstoring.reset();
 		tstoring.start();
 
-		for (const auto frozen_t : frozen_t_sources)
+		for (int m = 0, numm = tensor.kvdim()['m']; m < numm; ++m)
 		{
-		  for (int m = 0, numm = tensor.kvdim()['m']; m < numm; ++m)
+		  int mom_idx =
+		    std::find(unique_moms.begin(), unique_moms.end(), moms.at(first_mom + m)) -
+		    unique_moms.begin();
+		  if (mom_idx == unique_moms.size())
+		    throw std::runtime_error("this shouldn't happen");
+		  for (int t = 0, numt = tensor.kvdim()['t']; t < numt; ++t)
 		  {
-		    int mom_idx =
-		      std::find(unique_moms.begin(), unique_moms.end(), moms.at(first_mom + m)) -
-		      unique_moms.begin();
-		    if (mom_idx == unique_moms.size())
-		      throw std::runtime_error("this shouldn't happen");
-		    for (int t = 0, numt = tensor.kvdim()['t']; t < numt; ++t)
-		    {
-		      const auto t0 = SB::normalize_coor(first_tslice + t, Lt);
+		    const auto t0 = SB::normalize_coor(first_tslice + t, Lt);
 
-		      // Read the perambulator
-		      const auto prop_t =
+		    // Read the perambulator
+		    std::vector<SB::Tensor<4, SB::ComplexD>> prop_t;
+		    for (const auto frozen_t : frozen_t_sources)
+		    {
+		      prop_t.push_back(
 			read_prop(prop_db, frozen_phase, frozen_t, params.param.frozen_num_vecs,
 				  phase, t0, params.param.num_vecs, 0 /* left */)
-			  .rename_dims({{'N', 'v'}, {'n', 'w'}, {'s', 's'}, {'S', 'S'}});
+			  .rename_dims({{'N', 'v'}, {'n', 'w'}, {'s', 's'}, {'S', 'S'}}));
+		    }
 
-		      // Contract the baryon with the perambulator
-		      auto baryon_t =
-			tensor.kvslice_from_size({{'t', t}, {'m', m}}, {{'t', 1}, {'m', 1}});
+		    // Contract the baryon with the perambulator
+		    auto baryon_t =
+		      tensor.kvslice_from_size({{'t', t}, {'m', m}}, {{'t', 1}, {'m', 1}});
+
+		    for_nnn(frozen_t_sources.size(), [&](coor) {
 		      const auto bar_q = SB::contract<5 + 2>(
 			baryon_t.rename_dims({{'i', '$'}}),
-			prop_t.rename_dims({{'v', '$'}, {'w', 'i'}, {'s', 'u'}, {'S', 'U'}}), "S");
+			prop_t.at(coor.at(0))
+			  .rename_dims({{'v', '$'}, {'w', 'i'}, {'s', 'u'}, {'S', 'U'}}),
+			"S");
 		      const auto bar_qq = SB::contract<5 + 4>(
 			bar_q.rename_dims({{'j', '$'}}),
-			prop_t.rename_dims({{'v', '$'}, {'w', 'j'}, {'s', 'v'}, {'S', 'V'}}), "S");
+			prop_t.at(coor.at(1))
+			  .rename_dims({{'v', '$'}, {'w', 'j'}, {'s', 'v'}, {'S', 'V'}}),
+			"S");
 		      const auto bar_qqq = SB::contract<5 + 6>(
 			bar_qq.rename_dims({{'k', '$'}}),
-			prop_t.rename_dims({{'v', '$'}, {'w', 'k'}, {'s', 'w'}, {'S', 'W'}}), "S");
+			prop_t.at(coor.at(2))
+			  .rename_dims({{'v', '$'}, {'w', 'k'}, {'s', 'w'}, {'S', 'W'}}),
+			"S");
 
 		      // Sum the baryon with previous baryons stored
 		      auto st_t = st.kvslice_from_size(
-			{{'t', t0},
-			 {'d', disp},
-			 {'m', mom_idx},
-			 {'h', phase_index},
-			 {'H', frozen_phase_index},
-			 {'T', frozen_t}},
-			{{'t', 1}, {'d', 1}, {'m', 1}, {'h', 1}, {'H', 1}, {'T', 1}});
+			{
+			  {'t', t0},
+			  {'d', disp},
+			  {'m', mom_idx},
+			  {'h', phase_index},
+			  {'A', frozen_t_sources.at(0)},
+			  {'B', frozen_t_sources.at(1)},
+			  {'C', frozen_t_sources.at(2)},
+			  {'H', frozen_phase_index},
+			  {'I', frozen_phase_index},
+			  {'J', frozen_phase_index},
+			},
+			{
+			  {'t', 1},
+			  {'d', 1},
+			  {'m', 1},
+			  {'h', 1},
+			  {'A', 1},
+			  {'B', 1},
+			  {'C', 1},
+			  {'H', 1},
+			  {'I', 1},
+			  {'J', 1},
+			});
 		      auto b = bar_qqq.like_this();
 		      b.set_zero();
 		      st_t.copyTo(b);
 		      bar_qqq.addTo(b);
 		      st_t.copyFrom(b);
-		    }
+		    });
 		  }
 		}
 

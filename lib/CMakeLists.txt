@@ -2024,6 +2024,7 @@ if( Chroma_ENABLE_SUPERBBLAS )
      meas/inline/hadron/inline_eigenvalues_superb_w.h
      meas/inline/hadron/inline_inverter_test_superb_w.h
      meas/inline/hadron/inline_corr_superb_w.h
+     meas/inline/hadron/inline_corr_dd_superb_w.h
      util/ferm/clebsch.h
   )
   target_sources(chromalib PRIVATE 
@@ -2043,6 +2044,7 @@ if( Chroma_ENABLE_SUPERBBLAS )
      meas/inline/hadron/inline_eigenvalues_superb_w.cc
      meas/inline/hadron/inline_inverter_test_superb_w.cc
      meas/inline/hadron/inline_corr_superb_w.cc
+     meas/inline/hadron/inline_corr_dd_superb_w.cc
      util/ferm/clebsch.cc
   )
   target_include_directories(chromalib PUBLIC ${SUPERBBLAS_DIR}/include)
