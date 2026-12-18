@@ -510,6 +510,10 @@ namespace Chroma
 	write(metadata_xml, "Params", params.param);
 	write(metadata_xml, "mass_label", params.param.contract.mass_label);
 	write(metadata_xml, "tensorOrder", order);
+	// Sign convention: the left piece is stored as in the docs, Q_l = -V^dag D00^-1 H, so that
+	// tau ~ Q_l Q_r with no extra sign downstream. BARYON_MATELEM_COLORVEC_DD_SUPERB requires
+	// this flag (files written before it carry +V^dag D00^-1 H).
+	write(metadata_xml, "left_piece_sign", -1);
 	std::vector<multi1d<int>> phasings_xml;
 	for (const auto& it : phasings)
 	  phasings_xml.push_back(SB::tomulti1d(it));
@@ -658,6 +662,10 @@ namespace Chroma
 		elems.contract(colorvec_snk, {{'n', 'N'}}, SB::Conjugate, quark_solns, {},
 			       SB::NotConjugate);
 
+		// Store Q_l = -V^dag D00^-1 H (see `left_piece_sign` in the metadata)
+		auto elems_neg = elems.like_this();
+		elems.scale(-1).copyTo(elems_neg);
+
 		snarss1.stop();
 		QDPIO::cout << "Time to contract for one spin source : "
 			    << snarss1.getTimeInSeconds() << " secs" << std::endl;
@@ -673,7 +681,7 @@ namespace Chroma
 		     {'H', phasing_snk_idx},
 		     {'d', 0 /* left */}},
 		    {{'s', 1}, {'p', 1}, {'P', num_t_sinks}, {'h', 1}, {'H', 1}, {'d', 1}})
-		  .copyFrom(elems.rename_dims({{'S', 'q'}, {'t', 'P'}}));
+		  .copyFrom(elems_neg.rename_dims({{'S', 'q'}, {'t', 'P'}}));
 	      }
 
 	      snarss1.stop();

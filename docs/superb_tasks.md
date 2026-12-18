@@ -1258,7 +1258,11 @@ Main options:
 
 * Each baryon elemental built from the distillation basis on a sink time-slice is contracted with the left pieces of the perambulators on each of its three quark indices, so the stored baryon has its quark indices on the frozen basis, for every combination of frozen time-slices.
 
-* The task only computes the baryons on the left domain at the moment (work in progress).
+* Left baryons (`f = 0`) are computed on the sink time-slices and right baryons (`f = 1`) on the source time-slices. With $\Phi(t)$ the (unconjugated) baryon elemental, the left baryon is $\Phi(t_0) Q_l Q_l Q_l$ and the right baryon is $\Phi(t_1) \bar Q_r \bar Q_r \bar Q_r$, with $\bar Q_r$ the complex conjugate of $Q_r$, i.e. $V^\dagger \gamma_5 D(S_1,S_1)^{-1} D(S_1,S_0) \gamma_5 H$. Both have the same form as a regular elemental; conjugating the right baryon, as done for source elementals, gives the creation operator.
+
+* The output tensor has labels `ijkuUvVwWftdmhH`: `i`, `j`, `k` are the frozen indices of the three quark legs, $o = b\,$`frozen_num_vecs`$ + n$, where $b=0,1$ selects the frozen time-slice (`left_dom_t0` or `left_dom_t0 + left_dom_size - 1`, stored in the metadata as `frozen_tslices`) and $n$ the frozen eigenvector; `u`, `v`, `w` are the frozen spins and `U`, `V`, `W` the sink/source spins; `f` is the side; `t` the sink or source time-slice; `h` and `H` the sink/source and frozen phasings.
+
+* The left piece $Q_l$ is stored with its minus sign (metadata `left_piece_sign` is `-1`), so the perambulator is approximated by $\sum Q_l Q_r$ without further signs; the task rejects perambulator files written without that flag.
 
 * The product of `Param/max_tslices_in_contraction` and `Param/max_moms_in_contraction` and `Param/max_vecs` controls how much memory is used for contractions, as in `BARYON_MATELEM_COLORVEC_SUPERB`.
 
