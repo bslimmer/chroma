@@ -89,6 +89,7 @@
 #include "meas/inline/hadron/inline_inverter_test_w.h"
 #include "meas/inline/hadron/inline_inverter_test_superb_w.h"
 #include "meas/inline/hadron/inline_corr_superb_w.h"
+#include "meas/inline/hadron/inline_corr_dd_superb_w.h"
 #include "meas/inline/hadron/inline_mres_w.h"
 #include "meas/inline/hadron/inline_qpropqio_w.h"
 #include "meas/inline/hadron/inline_qpropadd_w.h"
@@ -246,6 +247,7 @@ namespace Chroma
 	success &= InlineInverterTestSuperbEnv::registerAll();
 #  ifdef BUILD_REDSTAR_DATALIB
 	success &= InlineCorrSuperbEnv::registerAll();
+	success &= InlineCorrSuperbDDEnv::registerAll();
 #  endif
 #endif
 //	success &= InlineStochLaphQuarkEnv::registerAll();
